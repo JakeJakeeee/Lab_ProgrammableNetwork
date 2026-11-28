@@ -7,6 +7,10 @@ module example-wifi {
     prefix vl;
   }
 
+  revision 2026-11-30 {
+  description "Add optional max-clients leaf.";
+  }
+
   revision 2026-11-29 {
     description "Initial Wi-Fi model for Teras Hub.";
   }
@@ -42,7 +46,7 @@ module example-wifi {
 
       leaf passphrase {
         type string {
-          length "8..63";
+          length "12..63";
         }
       }
 
@@ -63,6 +67,10 @@ module example-wifi {
       leaf clients {
         type uint32;
         config false;
+      }
+
+      leaf max-clients {
+       type uint16;
       }
     }
   }
