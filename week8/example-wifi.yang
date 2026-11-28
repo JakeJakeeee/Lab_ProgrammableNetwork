@@ -1,0 +1,69 @@
+module example-wifi {
+  yang-version 1.1;
+  namespace "urn:example:wifi";
+  prefix wf;
+
+  import example-vlans {
+    prefix vl;
+  }
+
+  revision 2026-11-29 {
+    description "Initial Wi-Fi model for Teras Hub.";
+  }
+
+  container wifi {
+    list network {
+      key "ssid";
+      must "security = 'open' or boolean(passphrase)" {
+        error-message "A passphrase is required unless security is open.";
+      }
+
+      leaf ssid {
+        type string {
+          length "1..32";
+        }
+      }
+
+      leaf vlan {
+        type leafref {
+          path "/vl:vlans/vl:vlan/vl:id";
+        }
+        mandatory true;
+      }
+
+      leaf security {
+        type enumeration {
+          enum open;
+          enum wpa2-personal;
+          enum wpa3-personal;
+        }
+        default "wpa3-personal";
+      }
+
+      leaf passphrase {
+        type string {
+          length "8..63";
+        }
+      }
+
+      leaf-list bands {
+        type enumeration {
+          enum "2.4";
+          enum "5";
+          enum "6";
+        }
+        min-elements 1;
+      }
+
+      leaf hidden {
+        type boolean;
+        default false;
+      }
+
+      leaf clients {
+        type uint32;
+        config false;
+      }
+    }
+  }
+}
