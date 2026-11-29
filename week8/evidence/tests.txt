@@ -1,0 +1,10 @@
+ok    bad-dup-acl-desc.yaml                         Duplicate instance of "entry". (/wic2005-intent:acl/entry[description='guests-no-ssh']) (l
+ok    bad-no-deny.yaml                              ACL must have at least one deny entry. (/wic2005-intent:intent/acl)
+ok    bad-no-prefix-len.yaml                        Unsatisfied pattern - "10.8.30.0" does not conform to "(([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-
+ok    bad-port-on-icmp.yaml                         When condition "../protocol = 'tcp' or ../protocol = 'udp'" not satisfied. (/wic2005-inten
+ok    bad-too-few-vlans.yaml                        Too few "vlan" instances. (/wic2005-intent:intent/vlans/vlan[id='50'])
+ok    bad-vlan-4095.yaml                            Unsatisfied range - value "4095" is out of the allowed range. (/wic2005-intent:intent/vlan
+ok    bad-vlan-name.yaml                            Unsatisfied pattern - "staff!!!" does not conform to "[A-Za-z0-9_-]+". (/wic2005-intent:in
+ok    bad-wrong-block.yaml                          Unsatisfied pattern - "10.9.30.0/24" does not conform to "10\.8\.[0-9]+\.[0-9]+/(1[6-9]|2[
+ok    good.yaml                                     
+All tests behaved as expected.
