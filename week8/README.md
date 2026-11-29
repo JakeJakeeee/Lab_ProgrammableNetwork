@@ -35,4 +35,4 @@ In G4, making leaf log mandatory (mandatory true;) in scratch/wic2005-intent.yan
 
 **Q6. Your network later gains a measured value for each entry, such as the round-trip time to a server. Is it configuration or state? How is that marked in YANG, and which NMDA datastore would you read it from?**
 
-A measured round-trip time (RTT) is operational state rather than configuration, because it is measured from the live network instead of being set by an administrator. In YANG, this is marked with config false;, and under NMDA you would read it from the <operational> datastore.
+A measured round-trip time (RTT) is operational state rather than configuration, because it is measured from the live network instead of being set by an administrator. In YANG, this is marked with config false;, and under NMDA you would read it from the "operational" datastore.
