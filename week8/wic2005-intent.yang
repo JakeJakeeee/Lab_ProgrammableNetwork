@@ -7,6 +7,10 @@ module wic2005-intent {
     prefix inet;
   }
 
+  revision 2026-11-30 {
+  description "Add optional log flag to ACL entries.";
+  }
+
   revision 2026-11-29 {
     description "Initial intent schema for WIC2005 network.";
   }
@@ -100,6 +104,11 @@ module wic2005-intent {
           type inet:port-number {
             range "1..65535";
           }
+        }
+
+        leaf log {
+          type boolean;
+          default false;
         }
       }
     }
