@@ -5,6 +5,7 @@ A repository containing network configurations described as data, built, and doc
 ## Live Documentation
 
 Repo: [Lab Documentation](https://github.com/JakeJakeeee/Lab_ProgrammableNetwork)
+Pull Request for lab 5: [Lab 5](https://github.com/JakeJakeeee/p4-lab-week5/pull/1)
 
 ---
 
