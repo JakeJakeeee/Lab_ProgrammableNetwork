@@ -8,6 +8,8 @@ Repo: [Lab Documentation](https://github.com/JakeJakeeee/Lab_ProgrammableNetwork
 
 Pull Request for lab 5: [Lab 5](https://github.com/JakeJakeeee/p4-lab-week5/pull/1)
 
+Lab portfolio: [port folio](https://jakejakeeee.github.io/Lab_ProgrammableNetwork/portfolio/)
+
 ---
 
 ## Week 2
