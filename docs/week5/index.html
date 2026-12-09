@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network 9808: P4 Tunnel Hop Limit</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2937; }
+  h1 { font-size: 1.6rem; margin-bottom: .2rem; } h2 { margin-top: 2.2rem; border-bottom: 1px solid #e5e7eb; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; margin-bottom: 1rem; } th, td { border-bottom: 1px solid #e5e7eb; padding: .35rem .5rem; text-align: left; }
+  pre { background: #111827; color: #f3f4f6; padding: .8rem; border-radius: .4rem; overflow-x: auto; font-size: .82rem; }
+  pre.mermaid { background: none; color: inherit; }
+  .meta, .file { color: #6b7280; font-size: .85rem; } code { font-size: .88em; }
+</style>
+</head>
+<body>
+<p class="meta"><a href="../portfolio/index.html">All Labs</a> · <a href="../index.html">Week 2</a> · <a href="../week3/index.html">Week 3</a> · <a href="../week4/index.html">Week 4</a> · <a href="../week5/index.html">Week 5</a> · <a href="../week6/index.html">Week 6</a> · <a href="../week7/index.html">Week 7</a> · <a href="../week8/index.html">Week 8</a></p>
+<h1>P4 Tunnel &amp; Hop Limit</h1>
+<p class="meta">Student ID ending 9808 · generated from <code>page5.yaml</code> by <code>make_page5.py</code> on 2026-12-10</p>
+<p id="summary">2 BMv2 P4 switches (<code>s1</code>, <code>s2</code>) and 3 hosts on <code>10.8.0.0/16</code> carrying a custom tunnel (EtherType <code>0x1212</code>).
+Extended <code>myTunnel_t</code> with an 8-bit <code>hop_limit</code> (default <code>8</code>) and check-before-decrement ingress logic to stop data-plane forwarding loops.</p>
+<p>Pull Request / Repository: <a id="repository" href="https://github.com/JakeJakeeee/p4-lab-week5/pull/1">https://github.com/JakeJakeeee/p4-lab-week5/pull/1</a></p>
+
+<h2>The network</h2>
+<h3>Hosts and tunnel exits</h3>
+<section id="hosts"><table><thead><tr><th>Host</th><th>IPv4</th><th>Tunnel Exit ID</th><th>Connected Switch Port</th></tr></thead><tbody><tr><td>h1</td><td><code>10.8.0.1</code></td><td><code>1</code></td><td>s1 port 1</td></tr><tr><td>h2</td><td><code>10.8.0.2</code></td><td><code>2</code></td><td>s2 port 2</td></tr><tr><td>h3</td><td><code>10.8.0.3</code></td><td><code>3</code></td><td>s2 port 3</td></tr></tbody></table></section>
+<h3>Diagram</h3>
+<pre class="mermaid" id="diagram">graph LR
+  h1[&quot;h1&lt;br&gt;10.8.0.1&lt;br&gt;tunnel exit 1&quot;] ---|port 1| s1((&quot;s1&lt;br&gt;BMv2 · tunnel.p4&lt;br&gt;thrift 9090&quot;))
+  s1 ---|port 2 - port 1| s2((&quot;s2&lt;br&gt;BMv2 · tunnel.p4&lt;br&gt;thrift 9091&quot;))
+  s2 ---|port 2| h2[&quot;h2&lt;br&gt;10.8.0.2&lt;br&gt;tunnel exit 2&quot;]
+  s2 ---|port 3| h3[&quot;h3&lt;br&gt;10.8.0.3&lt;br&gt;tunnel exit 3&quot;]</pre>
+
+<h2>Custom tunnel header (EtherType <code>0x1212</code>)</h2>
+<section id="header-layout"><table><thead><tr><th>Field</th><th>Size</th><th>v1 (Lab)</th><th>v2 (Hop Limit)</th><th>Purpose</th></tr></thead><tbody><tr><td><code>proto_id</code></td><td>16 bits (2 bytes)</td><td>Offset 0</td><td>Offset 0 (unchanged)</td><td>Inner protocol type (0x0800 = IPv4)</td></tr><tr><td><code>dst_id</code></td><td>16 bits (2 bytes)</td><td>Offset 2</td><td>Offset 2 (unchanged)</td><td>Tunnel exit ID looked up in myTunnel_exact</td></tr><tr><td><code>hop_limit</code></td><td>8 bits (1 byte)</td><td>Not present (4B total)</td><td>Offset 4 (5B total)</td><td>Checked for 0 then decremented in ingress (starts at 8)</td></tr></tbody></table></section>
+
+<h2>Switch forwarding tables</h2>
+<section id="p4-tables"><h3>s1</h3><table><thead><tr><th>Table</th><th>Match Key</th><th>Action</th><th>Notes</th></tr></thead><tbody><tr><td><code>myTunnel_exact</code></td><td><code>dst_id = 1</code></td><td><code>myTunnel_forward(port=1)</code></td><td>Local host h1</td></tr><tr><td><code>myTunnel_exact</code></td><td><code>dst_id = 2</code></td><td><code>myTunnel_forward(port=2)</code></td><td>Forward to s2</td></tr><tr><td><code>myTunnel_exact</code></td><td><code>dst_id = 3</code></td><td><code>myTunnel_forward(port=2)</code></td><td>Forward to s2</td></tr><tr><td><code>ipv4_lpm</code></td><td><code>10.8.0.1/32</code></td><td><code>ipv4_forward(port=1)</code></td><td>Decrements IPv4 TTL</td></tr><tr><td><code>ipv4_lpm</code></td><td><code>10.8.0.2/32</code></td><td><code>ipv4_forward(port=2)</code></td><td>Decrements IPv4 TTL</td></tr><tr><td><code>ipv4_lpm</code></td><td><code>10.8.0.3/32</code></td><td><code>ipv4_forward(port=2)</code></td><td>Decrements IPv4 TTL</td></tr></tbody></table><h3>s2</h3><table><thead><tr><th>Table</th><th>Match Key</th><th>Action</th><th>Notes</th></tr></thead><tbody><tr><td><code>myTunnel_exact</code></td><td><code>dst_id = 1</code></td><td><code>myTunnel_forward(port=1)</code></td><td>Forward to s1</td></tr><tr><td><code>myTunnel_exact</code></td><td><code>dst_id = 2</code></td><td><code>myTunnel_forward(port=2)</code></td><td>Local host h2</td></tr><tr><td><code>myTunnel_exact</code></td><td><code>dst_id = 3</code></td><td><code>myTunnel_forward(port=3)</code></td><td>Changed to port 1 (handle 2) to trigger loop in C1/C4/C5</td></tr><tr><td><code>ipv4_lpm</code></td><td><code>10.8.0.1/32</code></td><td><code>ipv4_forward(port=1)</code></td><td>Decrements IPv4 TTL</td></tr><tr><td><code>ipv4_lpm</code></td><td><code>10.8.0.2/32</code></td><td><code>ipv4_forward(port=2)</code></td><td>Decrements IPv4 TTL</td></tr><tr><td><code>ipv4_lpm</code></td><td><code>10.8.0.3/32</code></td><td><code>ipv4_forward(port=3)</code></td><td>Decrements IPv4 TTL</td></tr></tbody></table></section>
+
+<h2>Experiment summary</h2>
+<section id="results"><table><thead><tr><th>Experiment</th><th>Evidence File</th><th>Observed Outcome</th></tr></thead><tbody><tr><td>C1 — Loop (before hop limit)</td><td><code>assignment/evidence/loop-before.txt</code></td><td>Infinite loop: s1 1242 -&gt; 1561, s2 1242 -&gt; 1562 in 5s</td></tr><tr><td>C4 — Normal delivery &amp; IPv4</td><td><code>assignment/evidence/delivery.txt</code></td><td>Tunnel arrives with hop_limit=6 (start 8, IP TTL 64); plain ping 0% loss (TTL 62)</td></tr><tr><td>C4 — Loop (with hop limit)</td><td><code>assignment/evidence/loop-after.txt</code></td><td>Stopped after 9 passes (s1: +5, s2: +4): forwarded 8 times, dropped on 9th pass</td></tr><tr><td>C5 — Mixed rollout (s1 new, s2 old)</td><td><code>assignment/evidence/mixed.txt</code></td><td>s2 misread 5B header as 4B (IPv4 shifted 1B, proto 0x11 -&gt; 0x0d); loop ended after 17 passes</td></tr></tbody></table></section>
+
+<h2>Evidence logs</h2>
+<section id="evidence">
+<p>The Week 5 P4 lab and assignment live in a separate GitHub Codespaces repository. All raw evidence files (<code>assignment/evidence/loop-before.txt</code>, <code>delivery.txt</code>, <code>loop-after.txt</code>, and <code>mixed.txt</code>) and the P4 code changes can be viewed in the pull request: <a href="https://github.com/JakeJakeeee/p4-lab-week5/pull/1">https://github.com/JakeJakeeee/p4-lab-week5/pull/1</a></p>
+</section>
+
+<h2>Assignment report</h2>
+<section id="answers"><section id="answer-analysis"><h3>1. Analysis: the loop</h3><p>I made the tunnel loop by changing one of the entry on s2. First I check the forwarding rules in s2 first, I found that the entry for &quot;dst_id 3&quot; had handle &quot;2&quot;. Then I changed the outgoing port for traffic &quot;dst_id 3&quot; from port 3 to 1 with command &quot;sh ./p4cli s2 &quot;table_modify MyIngress.myTunnel_exact MyIngress.myTunnel_forward 2 1&quot; &quot;. As s1 has a forwarding rule send the traffic &quot;dst_id 3&quot; to s2, so s2 and s1 will keep sending the traffic back and forth with packet that has &quot;dst_id 3&quot;, and it form a loop. I sent one packet with command &quot;h1 python3 send.py 10.8.0.3 &quot;loop2&quot; --tunnel 3&quot;. Then by checking the log with command &quot;sh grep -c &quot;Processing packet received&quot; logs/s1.txt logs/s2.txt&quot; and &quot;sh sleep 5; grep -c &quot;Processing packet received&quot; logs/s1.txt logs/s2.txt&quot; , I saw that the &quot;Processing packet received&quot; went from 1242 to 1561 on s1 and from 1242 to 1562 on s2 in five seconds, and it kept growing, the loop never stopped by itself.</p><p>The IPv4 TTL does not stop a loop in this program. ipv4_forward runs hdr.ipv4.ttl = hdr.ipv4.ttl - 1, but nothing in the program ever checks the TTL, so there is no rule to drop the packet when it reaches 0. Because ttl is bit&lt;8&gt;, subtracting 1 from 0 wraps around to 255, and the countdown starts again, so an IPv4 loop would never end. Also, tunnel packets have even less protection because they use myTunnel_exact, and myTunnel_forward only sets the port, so the TTL is never touched.</p></section>
+<section id="answer-design"><h3>2. Design: the hop limit</h3><p>In my design, i added 8 bit field called &quot;hop_limit&quot; at the end of the tunnel header. In the lab scenario, a smaller field would be enought for the 2- switch path, but i set it as 8 bit because the i want to make the header field fill with whole bytes. I put it last in the header, and &quot;proto_id&quot; and &quot;dst_id&quot; stay in the same position. The new field add one more bytes from previous one, and so total 5 bytes for the new field. I set the start values at 8 in &quot;send.py&quot;. Currently the path is from h1 to s1 to s2 to h2 crosses 2 switches, so the value must be at least 2, else a valid packets would be dropped. I chose 8 in my lab to have more spaces if ading more path in future.</p><p>The hop limit is handled in the ingress, on the tunnel branch, before myTunnel_exact is applied. The switch checks first, then subtracts. If hop_limit is 0, the packet is dropped. if not. it will subtracted by 1 and the table is applied. I check first because the field is unsigned, so subtracting from 0 would wrap around to 255 and the packet would never be dropped. With a start value of 8, a packet is forwarded 8 times and dropped on the 9th pass. The parser and deparser did not need any change, because extract and emit read and write the whole header, so they handle the new field automatically. The change I made is on the host in send.py and receive.py. Each have their own copy of the tunnel header in Scapy, so I added hop_limit there, in the same order and size as the switch (16, 16 and 8 bits). If the hosts and switches disagree about the header, the bytes are read in the wrong place, and packets are misread or dropped.</p></section>
+<section id="answer-implementation"><h3>3. Implementation</h3><p>In tunnel.p4, I added bit&lt;8&gt; hop_limit to the tunnel header. Then I changed the ingress logic in the apply block. When a packet has a valid tunnel header, the switch first checks the hop limit. If it is 0, the packet is dropped. Otherwise, the switch subtracts 1 from the hop limit and then applies the table. I did not change the parser, deparser or tables, because they handle the whole header and pick up the new field by themselves.</p><p>In send.py and receive.py, I changed the host side, so that the hosts use the same tunnel header as the switch. send.py builds the packet, so I added hop_limit to its tunnel header and a --hops option to set the starting value, here i set it &quot;8&quot;. receive.py reads the packet, so I added hop_limit to its tunnel header too, and made it print the value that arrives. Then, the check for 0 comes before the subtraction on purpose. The hop limit cannot go below 0, so subtracting 1 from 0 would wrap around to 255, and the packet would never be dropped. Also, the hosts and the switch must use the same header layout (16, 16 and 8 bits), or they would read the bytes in the wrong places.</p></section>
+<section id="answer-evidence_summary"><h3>4. Evidence: it works</h3><p>In &quot;delivery.txt&quot;: I sent tunnelled packets to h2 and h3. Both logs show hop_limit=6, so each of the two switches subtracted 1, and I set the starting is 8 so this logs show correctly that the packet crossed 2 switches and each one subtracted 1. The IP TTL stayed at 64 because the tunnel path does not touch it. A plain h1 ping -c 2 h3 worked with 0% loss and ttl=62, so IPv4 forwarding still works.</p><p>In &quot;loop-after.txt&quot;: I repeated the loop with the same table change, whiich I check the forwarding rules on s2 first and then i change the entry for &quot;dst_id 3&quot; from port 3 to port 1. Before sending, I check the counts were 1505 (s1) and 1501 (s2). After sending, they were 1510 and 1505, a difference of 5 and 4, so the packet passed through the switches 9 times. The counts did not change five seconds later, so the loop ended. The log shows the check hop_limit == 0 was false four times and true on the fifth, which is the drop. This matches my design, which I set starting at 8, a packet is forwarded 8 times and dropped on the 9th pass.</p></section>
+<section id="answer-evaluation_mixed"><h3>5a. Evaluation: mixed rollout (s1 new, s2 old)</h3><p>The prediction I made before sending packets is I predicted that s2 with old program would handle the packet wrongly. This is because old program havent added the hop limit, it only know the tunnel header of 4 bytes, and my new program send 5 bytes because of a &quot;hop_limit&quot; field is added. Therefore, s2 would read the header in the wrong way. Then, the packet will still be drop but no so fast, becasue only s1 will reduce the hop limit.</p><p>Then I sent a tunnelled packet from h1 with --tunnel 2. It arrived at h2, but logs/h2.txt only showed &quot;Listening...&quot;, so receive.py printed nothing. The tcpdump capture proves the packet did arrive. In the capture, the hop_limit was 7, so s1 subtracted 1 and old s2 did not, because it does not know the field. Old s2 thinks the hop_limit byte is the start of the IPv4 header, so every field it reads is shifted by one byte. When it sends the packet out, it writes a new checksum into the wrong place, and this changed the protocol byte from 0x11 (UDP) to 0x0d. The packet is no longer UDP, so receive.py ignores it. The s2 log shows no error, so s2 never noticed anything wrong.</p><p>In the loop, the count increase by 9 on s1 and 8 on s2 (1512 to 1521 and 1507 to 1515), so 17 passes instead of the 9 in loop-after.txt. The loop still ended, but later, because only s1 subtracts. The hop limit falls once per round trip instead of twice. My prediction was correct that s2 would read the header wrongly and that the loop would end later. However, I did not expect s2 produce no error or the packet to reach h2 with its protocol field incorrectly modified.</p></section>
+<section id="answer-evaluation_rollout"><h3>5b. Evaluation: safe rollout strategy</h3><p>First option is add version field in the header. New switches can check the version to know how to read the packet, which makes it easier to support several header versions in the same network. But an old switch does not know the field, so it would misread the packet, and I must upgrade all the switches before the new format can be used.</p><p>Another option is a new EtherType for the new header, for example 0x1213. New switches understand both the old and new types. An old switch does not recognise the new type, so it drops the packet instead of misreading it. This separates the two formats clearly, but the packets are lost until the old switch is upgraded. I would choose the new EtherType because it provides safer failure behaviour. First, I would upgrade the switches one by one with a program that supports both EtherTypes. Once all switches are upgraded, I would change the hosts to send packets using the new EtherType. If problems occur, I can switch the hosts back to the old EtherType as a rollback plan.</p></section>
+<section id="answer-evaluation_planes"><h3>5c. Evaluation: data-plane hop limit vs control-plane check_paths()</h3><p>check_paths() is in control plan, it checks routing tables before packets are sent. It detects missing routes and routing loops, and identifies the faulty router. However, it cannot detect changes made after the check or problems in switch programs and tunnel tables.</p><p>In data plan, the hop limit is carried inside the packet and decreases at every switch. When it reaches zero, the packet is dropped, preventing it from looping forever. It can handle loops caused by incorrect entries or live updates, but only detects them after they occur. It also only protects tunnel packets. In conclusion, both methods complement each other. Control plane protection detects and helps locate loops before traffic starts, while the hop limit stops packets that are already looping. Using both provides better protection against routing loops.</p></section>
+<section id="answer-evaluation_cost"><h3>5d. Evaluation: hardware switch cost at line rate</h3><p>The cost is very small. For each tunnel packet, the switch does only two simple things, it checks if the hop limit is 0, and it subtracts 1 from it. It does not need a new table lookup or extra memory, so it should not slow the switch down. A normal router already does the same thing with the IPv4 TTL at full speed.</p><p>There are only a few small costs. Every tunnel packet gets one byte longer, because of the new field. The check may need one extra step in the switch pipeline, since it runs before the table lookup. The IPv4 checksum is not affected, because the hop limit is not part of the IPv4 header.</p></section></section>
+
+<script type="application/json" id="network-data">{
+  "student_id_last4": "9808",
+  "network": "10.8.0.0/16",
+  "ethertype": "0x1212",
+  "default_hops": 8,
+  "switches": [
+    {
+      "name": "s1",
+      "program": "tunnel.p4",
+      "thrift": 9090
+    },
+    {
+      "name": "s2",
+      "program": "tunnel.p4 (or tunnel_v1.p4 in C5)",
+      "thrift": 9091
+    }
+  ],
+  "hosts": [
+    {
+      "name": "h1",
+      "ip": "10.8.0.1",
+      "tunnel_exit": 1,
+      "switch": "s1",
+      "port": 1
+    },
+    {
+      "name": "h2",
+      "ip": "10.8.0.2",
+      "tunnel_exit": 2,
+      "switch": "s2",
+      "port": 2
+    },
+    {
+      "name": "h3",
+      "ip": "10.8.0.3",
+      "tunnel_exit": 3,
+      "switch": "s2",
+      "port": 3
+    }
+  ],
+  "header_fields": [
+    {
+      "field": "proto_id",
+      "size": "16 bits (2 bytes)",
+      "v1": "Offset 0",
+      "v2": "Offset 0 (unchanged)",
+      "role": "Inner protocol type (0x0800 = IPv4)"
+    },
+    {
+      "field": "dst_id",
+      "size": "16 bits (2 bytes)",
+      "v1": "Offset 2",
+      "v2": "Offset 2 (unchanged)",
+      "role": "Tunnel exit ID looked up in myTunnel_exact"
+    },
+    {
+      "field": "hop_limit",
+      "size": "8 bits (1 byte)",
+      "v1": "Not present (4B total)",
+      "v2": "Offset 4 (5B total)",
+      "role": "Checked for 0 then decremented in ingress (starts at 8)"
+    }
+  ],
+  "tables": {
+    "s1": [
+      {
+        "table": "myTunnel_exact",
+        "match": "dst_id = 1",
+        "action": "myTunnel_forward(port=1)",
+        "note": "Local host h1"
+      },
+      {
+        "table": "myTunnel_exact",
+        "match": "dst_id = 2",
+        "action": "myTunnel_forward(port=2)",
+        "note": "Forward to s2"
+      },
+      {
+        "table": "myTunnel_exact",
+        "match": "dst_id = 3",
+        "action": "myTunnel_forward(port=2)",
+        "note": "Forward to s2"
+      },
+      {
+        "table": "ipv4_lpm",
+        "match": "10.8.0.1/32",
+        "action": "ipv4_forward(port=1)",
+        "note": "Decrements IPv4 TTL"
+      },
+      {
+        "table": "ipv4_lpm",
+        "match": "10.8.0.2/32",
+        "action": "ipv4_forward(port=2)",
+        "note": "Decrements IPv4 TTL"
+      },
+      {
+        "table": "ipv4_lpm",
+        "match": "10.8.0.3/32",
+        "action": "ipv4_forward(port=2)",
+        "note": "Decrements IPv4 TTL"
+      }
+    ],
+    "s2": [
+      {
+        "table": "myTunnel_exact",
+        "match": "dst_id = 1",
+        "action": "myTunnel_forward(port=1)",
+        "note": "Forward to s1"
+      },
+      {
+        "table": "myTunnel_exact",
+        "match": "dst_id = 2",
+        "action": "myTunnel_forward(port=2)",
+        "note": "Local host h2"
+      },
+      {
+        "table": "myTunnel_exact",
+        "match": "dst_id = 3",
+        "action": "myTunnel_forward(port=3)",
+        "note": "Changed to port 1 (handle 2) to trigger loop in C1/C4/C5"
+      },
+      {
+        "table": "ipv4_lpm",
+        "match": "10.8.0.1/32",
+        "action": "ipv4_forward(port=1)",
+        "note": "Decrements IPv4 TTL"
+      },
+      {
+        "table": "ipv4_lpm",
+        "match": "10.8.0.2/32",
+        "action": "ipv4_forward(port=2)",
+        "note": "Decrements IPv4 TTL"
+      },
+      {
+        "table": "ipv4_lpm",
+        "match": "10.8.0.3/32",
+        "action": "ipv4_forward(port=3)",
+        "note": "Decrements IPv4 TTL"
+      }
+    ]
+  },
+  "results": [
+    {
+      "test": "C1 \u2014 Loop (before hop limit)",
+      "file": "assignment/evidence/loop-before.txt",
+      "outcome": "Infinite loop: s1 1242 -> 1561, s2 1242 -> 1562 in 5s"
+    },
+    {
+      "test": "C4 \u2014 Normal delivery & IPv4",
+      "file": "assignment/evidence/delivery.txt",
+      "outcome": "Tunnel arrives with hop_limit=6 (start 8, IP TTL 64); plain ping 0% loss (TTL 62)"
+    },
+    {
+      "test": "C4 \u2014 Loop (with hop limit)",
+      "file": "assignment/evidence/loop-after.txt",
+      "outcome": "Stopped after 9 passes (s1: +5, s2: +4): forwarded 8 times, dropped on 9th pass"
+    },
+    {
+      "test": "C5 \u2014 Mixed rollout (s1 new, s2 old)",
+      "file": "assignment/evidence/mixed.txt",
+      "outcome": "s2 misread 5B header as 4B (IPv4 shifted 1B, proto 0x11 -> 0x0d); loop ended after 17 passes"
+    }
+  ]
+}</script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true });
+</script>
+</body>
+</html>

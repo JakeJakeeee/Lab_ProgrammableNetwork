@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network 9808: OpenFlow &amp; SDN</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2937; }
+  h1 { font-size: 1.6rem; margin-bottom: .2rem; } h2 { margin-top: 2.2rem; border-bottom: 1px solid #e5e7eb; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; margin-bottom: 1rem; } th, td { border-bottom: 1px solid #e5e7eb; padding: .35rem .5rem; text-align: left; }
+  pre { background: #111827; color: #f3f4f6; padding: .8rem; border-radius: .4rem; overflow-x: auto; font-size: .82rem; }
+  pre.mermaid { background: none; color: inherit; }
+  .meta, .file { color: #6b7280; font-size: .85rem; } code { font-size: .88em; }
+</style>
+</head>
+<body>
+<p class="meta"><a href="../portfolio/index.html">All Labs</a> · <a href="../index.html">Week 2</a> · <a href="../week3/index.html">Week 3</a> · <a href="../week4/index.html">Week 4</a> · <a href="../week5/index.html">Week 5</a> · <a href="../week6/index.html">Week 6</a> · <a href="../week7/index.html">Week 7</a> · <a href="../week8/index.html">Week 8</a></p>
+<h1>OpenFlow &amp; Software-Defined Networking</h1>
+<p class="meta">Student ID ending 9808 · generated from <code>page4.yaml</code> by <code>make_page4.py</code> on 2026-12-10</p>
+<p id="summary">1 Open vSwitch (<code>s1</code>), 3 hosts, and <code>ovs-testcontroller</code> on <code>10.8.0.0/24</code>.
+Built from an empty flow table into a hub, manual learning switch, priority-based ICMP firewall, and reactive controller setup with fail-mode testing.</p>
+<p>Repository: <a id="repository" href="https://github.com/jakejakeeee/Lab_ProgrammableNetwork">https://github.com/jakejakeeee/Lab_ProgrammableNetwork</a></p>
+
+<h2>The network</h2>
+<h3>Hosts and switch ports</h3>
+<section id="hosts"><table><thead><tr><th>Host</th><th>IPv4</th><th>MAC</th><th>Switch Port</th></tr></thead><tbody><tr><td>h1</td><td><code>10.8.0.1</code></td><td><code>00:00:00:00:00:01</code></td><td>s1 port 1 (<code>s1-eth1</code>)</td></tr><tr><td>h2</td><td><code>10.8.0.2</code></td><td><code>00:00:00:00:00:02</code></td><td>s1 port 2 (<code>s1-eth2</code>)</td></tr><tr><td>h3</td><td><code>10.8.0.3</code></td><td><code>00:00:00:00:00:03</code></td><td>s1 port 3 (<code>s1-eth3</code>)</td></tr></tbody></table></section>
+<h3>Diagram</h3>
+<pre class="mermaid" id="diagram">graph LR
+  c0[&quot;ovs-testcontroller&lt;br&gt;127.0.0.1:6653&quot;] -.-&gt;|OpenFlow · Step 4| s1((&quot;s1&lt;br&gt;Open vSwitch&quot;))
+  s1 ---|port 1| h1[&quot;h1&lt;br&gt;10.8.0.1&lt;br&gt;00:00:00:00:00:01&quot;]
+  s1 ---|port 2| h2[&quot;h2&lt;br&gt;10.8.0.2&lt;br&gt;00:00:00:00:00:02&quot;]
+  s1 ---|port 3| h3[&quot;h3&lt;br&gt;10.8.0.3&lt;br&gt;00:00:00:00:00:03&quot;]</pre>
+
+<h2>OpenFlow tables (Steps 0–6)</h2>
+<section id="flow-tables"><h3>Step 0 — Empty switch (fail-mode: secure)</h3><p>With --controller none and an empty flow table, every ping is dropped.</p><p class="meta">Flow table is empty (unmatched packets are dropped).</p><h3>Step 1 — Hub</h3><p>One wildcard rule floods every packet out all ports; h3 overhears h1 to h2 pings.</p><table><thead><tr><th>Priority</th><th>Match</th><th>Action</th></tr></thead><tbody><tr><td><code>32768</code></td><td><code>(any)</code></td><td><code>flood</code></td></tr></tbody></table><h3>Step 2 — Manual learning switch</h3><p>ARP still floods, while unicast frames go only to the port for their destination MAC.</p><table><thead><tr><th>Priority</th><th>Match</th><th>Action</th></tr></thead><tbody><tr><td><code>32768</code></td><td><code>arp</code></td><td><code>flood</code></td></tr><tr><td><code>32768</code></td><td><code>dl_dst=00:00:00:00:00:01</code></td><td><code>output:1</code></td></tr><tr><td><code>32768</code></td><td><code>dl_dst=00:00:00:00:00:02</code></td><td><code>output:2</code></td></tr><tr><td><code>32768</code></td><td><code>dl_dst=00:00:00:00:00:03</code></td><td><code>output:3</code></td></tr></tbody></table><h3>Step 3 — Firewall with priority</h3><p>Raising the ICMP drop rule to priority 40000 ensures it overrides the default 32768 forwarding rule.</p><table><thead><tr><th>Priority</th><th>Match</th><th>Action</th></tr></thead><tbody><tr><td><code>40000</code></td><td><code>icmp,nw_src=10.8.0.1,nw_dst=10.8.0.3</code></td><td><code>drop</code></td></tr><tr><td><code>32768</code></td><td><code>arp</code></td><td><code>flood</code></td></tr><tr><td><code>32768</code></td><td><code>dl_dst=00:00:00:00:00:01</code></td><td><code>output:1</code></td></tr><tr><td><code>32768</code></td><td><code>dl_dst=00:00:00:00:00:02</code></td><td><code>output:2</code></td></tr><tr><td><code>32768</code></td><td><code>dl_dst=00:00:00:00:00:03</code></td><td><code>output:3</code></td></tr></tbody></table><h3>Steps 4–6 — Reactive controller &amp; fail-mode</h3><p>ovs-testcontroller installs a priority 0 table-miss rule plus per-conversation flows (idle_timeout=60). Killing the controller breaks new flows in secure mode; standalone falls back to a learning switch.</p><table><thead><tr><th>Priority</th><th>Match</th><th>Action</th></tr></thead><tbody><tr><td><code>32768</code></td><td><code>reactive host-to-host flows (idle_timeout=60)</code></td><td><code>output:&lt;port&gt;</code></td></tr><tr><td><code>0</code></td><td><code>(table-miss / anything)</code></td><td><code>CONTROLLER</code></td></tr></tbody></table></section>
+
+<h2>What I learned</h2>
+<section id="answers"><section id="answer-firewall_priority"><h3>Why did the first firewall rule in Step 3 have no effect, and why does blocking h1 -&gt; h3 also break h3 -&gt; h1?</h3><p>The first firewall rule had no effect because the rule and the forwarding rule for h3 both matched an h1 to h3 ping, and both had the default priority of 32768. OpenFlow doesn&#x27;t define which of two equal-priority overlapping rules wins, so the forwarding rule won and the drop rule stayed at n_packets=0. Raising the drop rule to priority 40000 made it win every time. Blocking h1 to h3 also breaks h3 to h1 because a rule matches headers, not intentions. When h3 pings h1, h1&#x27;s reply has source 10.8.0.1 and destination 10.8.0.3, exactly what the drop rule matches, so the reply is dropped and h3 never hears back.</p></section>
+<section id="answer-controller_failure"><h3>In Step 5, why did one conversation survive the controller failure and another didn&#x27;t?</h3><p>The h1 to h2 conversation survived because the controller had already installed flows for it in the switch, so the switch could forward without asking the controller. The h1 to h3 conversation failed because no flow existed, so the table-miss rule sent the packet to a controller that was no longer there. After about a minute, h1 to h2 failed too, because its flows had an idle timeout of 60 seconds and expired, leaving the switch needing the controller again.</p></section>
+<section id="answer-fail_mode"><h3>Secure or standalone: which would you choose for a campus network, and what does the other one cost you?</h3><p>For a campus network I would choose secure mode. It keeps your policy, such as firewall rules and access control, in force even when the controller is down. The cost is that the network slowly stops working while the controller is down. New connections fail right away. Old connections keep working for a while, then stop when their rules expire after 60 seconds. We can reduce that cost with a replicated controller cluster and proactive rules. Standalone costs in security. Traffic keeps flowing, and the switch stops following the rules, so blocked traffic can get through again. Standalone is only suitable if there are no rules to enforce and uptime matters most.</p></section></section>
+
+<script type="application/json" id="network-data">{
+  "student_id_last4": "9808",
+  "network": "10.8.0.0/24",
+  "controller": {
+    "name": "c0",
+    "label": "ovs-testcontroller",
+    "address": "127.0.0.1:6653"
+  },
+  "switch": {
+    "name": "s1",
+    "type": "Open vSwitch"
+  },
+  "hosts": [
+    {
+      "name": "h1",
+      "ip": "10.8.0.1",
+      "mac": "00:00:00:00:00:01",
+      "port": 1,
+      "intf": "s1-eth1"
+    },
+    {
+      "name": "h2",
+      "ip": "10.8.0.2",
+      "mac": "00:00:00:00:00:02",
+      "port": 2,
+      "intf": "s1-eth2"
+    },
+    {
+      "name": "h3",
+      "ip": "10.8.0.3",
+      "mac": "00:00:00:00:00:03",
+      "port": 3,
+      "intf": "s1-eth3"
+    }
+  ],
+  "stages": [
+    {
+      "title": "Step 0 \u2014 Empty switch (fail-mode: secure)",
+      "note": "With --controller none and an empty flow table, every ping is dropped.",
+      "flows": []
+    },
+    {
+      "title": "Step 1 \u2014 Hub",
+      "note": "One wildcard rule floods every packet out all ports; h3 overhears h1 to h2 pings.",
+      "flows": [
+        {
+          "priority": 32768,
+          "match": "(any)",
+          "action": "flood"
+        }
+      ]
+    },
+    {
+      "title": "Step 2 \u2014 Manual learning switch",
+      "note": "ARP still floods, while unicast frames go only to the port for their destination MAC.",
+      "flows": [
+        {
+          "priority": 32768,
+          "match": "arp",
+          "action": "flood"
+        },
+        {
+          "priority": 32768,
+          "match": "dl_dst=00:00:00:00:00:01",
+          "action": "output:1"
+        },
+        {
+          "priority": 32768,
+          "match": "dl_dst=00:00:00:00:00:02",
+          "action": "output:2"
+        },
+        {
+          "priority": 32768,
+          "match": "dl_dst=00:00:00:00:00:03",
+          "action": "output:3"
+        }
+      ]
+    },
+    {
+      "title": "Step 3 \u2014 Firewall with priority",
+      "note": "Raising the ICMP drop rule to priority 40000 ensures it overrides the default 32768 forwarding rule.",
+      "flows": [
+        {
+          "priority": 40000,
+          "match": "icmp,nw_src=10.8.0.1,nw_dst=10.8.0.3",
+          "action": "drop"
+        },
+        {
+          "priority": 32768,
+          "match": "arp",
+          "action": "flood"
+        },
+        {
+          "priority": 32768,
+          "match": "dl_dst=00:00:00:00:00:01",
+          "action": "output:1"
+        },
+        {
+          "priority": 32768,
+          "match": "dl_dst=00:00:00:00:00:02",
+          "action": "output:2"
+        },
+        {
+          "priority": 32768,
+          "match": "dl_dst=00:00:00:00:00:03",
+          "action": "output:3"
+        }
+      ]
+    },
+    {
+      "title": "Steps 4\u20136 \u2014 Reactive controller & fail-mode",
+      "note": "ovs-testcontroller installs a priority 0 table-miss rule plus per-conversation flows (idle_timeout=60). Killing the controller breaks new flows in secure mode; standalone falls back to a learning switch.",
+      "flows": [
+        {
+          "priority": 32768,
+          "match": "reactive host-to-host flows (idle_timeout=60)",
+          "action": "output:<port>"
+        },
+        {
+          "priority": 0,
+          "match": "(table-miss / anything)",
+          "action": "CONTROLLER"
+        }
+      ]
+    }
+  ]
+}</script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true });
+</script>
+</body>
+</html>
