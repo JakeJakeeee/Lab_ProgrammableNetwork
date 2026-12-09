@@ -5,11 +5,13 @@ A repository containing network configurations described as data, built, and doc
 ## Live Documentation
 
 Repo: [Lab Documentation](https://github.com/JakeJakeeee/Lab_ProgrammableNetwork)
+
 Pull Request for lab 5: [Lab 5](https://github.com/JakeJakeeee/p4-lab-week5/pull/1)
 
 ---
 
 ## Week 2
+
 ## Lab 1 & 2: Switched Network (Layer 2)
 
 ### What I Did and Why
@@ -41,6 +43,7 @@ I designed a Layer 2 network with 3 switches and 6 hosts in a single data file (
 ---
 
 ## Week 3
+
 ## Lab 3: Routed Network (Layer 3)
 
 ### What I Did and Why
@@ -66,6 +69,7 @@ The Week 3 lab implements a statically routed Layer 3 network to demonstrate man
 
 ---
 ## Week 4
+
 ### What I Did and Why
 I built a single-switch, three-host network (`h1`, `h2`, and `h3`) using Open vSwitch (`s1`) on my `10.8.0.0/24` block with no controller to see how an OpenFlow switch behaves when every forwarding decision comes from its flow table. Starting from an empty table that drops all traffic, I manually wrote match-action rules to turn the switch into a flooding hub, a unicast learning switch, and a Layer 3 ICMP firewall using flow priorities. I then handed control of `s1` to `ovs-testcontroller` to observe reactive flow installation, killed the controller to test how cached flows and table-miss packets behave during a control-channel outage, and compared `secure` and `standalone` fail-modes to evaluate the trade-off between policy enforcement and network availability.
 
@@ -81,6 +85,7 @@ I built a single-switch, three-host network (`h1`, `h2`, and `h3`) using Open vS
 ---
 
 ## Week 5 — P4 Tunnel Hop Limi
+
 ## What I Did and Why
 In the Week 5 P4 lab, two BMv2 software switches (`s1`, `s2`) forward custom `myTunnel` packets (EtherType `0x1212`) across a Mininet topology. However, the baseline tunnel has **no loop protection**: `myTunnel_forward` only sets the egress port, and even the IPv4 path decrements TTL without ever checking for `0` (causing an 8-bit unsigned wrap-around to `255`). A single misconfigured forwarding rule causes packets to loop forever.
 
@@ -124,7 +129,22 @@ Q5: I try with the site filter for penang that return only the devices at that s
 
 ---
 
-### Week 7-assignment (E4)
+# Week 7 — Declarative API Client (`sync.py`)
+
+### What I Did and Why
+In Week 7, I created `intent.yaml` for my `10.8.0.0/16` network with 6 named VLANs (VLAN 10 to 60) and 4 ACL entries, including permit and deny rules and at least one entry with a port. Then, I built a Python script (`sync.py`) to make the lab API match `intent.yaml`. Before changing anything, `sync.py` reads the current state from the API and creates a plan showing what to add, update, or remove while leaving VLAN 1 untouched. It also includes a `--dry-run` mode so I can preview the plan without making any changes. To handle unreliable network conditions, I made every request safe to retry. VLAN updates use `PUT` and `DELETE`, while new ACL entries use `POST` with an `Idempotency-Key` header so retries do not create duplicates. If the API drops a response or returns a `503` error, the script backs off and tries again. It also respects `Retry-After` headers when rate limited (`429`) and logs back in automatically when the token expires (`401`). After applying the plan, `sync.py` reads the API state again to confirm everything matches `intent.yaml`, and running it a second time produces an empty plan with zero writes.
+
+### Files & Architecture
+| File | What it does |
+|---|---|
+| `intent.yaml` | Desired network state for ID `9808` (6 named VLANs and 4 ACL entries on `10.8.0.0/16`) |
+| `sync.py` | Idempotent, retry-safe API client that plans changes, supports `--dry-run`, handles `401`/`429`/`503`/lost responses, and verifies final convergence |
+| `labapi.py` | Course lab REST API server supporting chaos injection, rate limits, token expiry, and audit logs |
+| `evidence/` | Captured outputs proving dry-run safety, convergence under chaos, idempotent re-runs, and token expiry recovery |
+
+---
+
+### Week 7-assignment (E4 — Explain it)
 AI use
 
 I used Claude (an AI assistant) for this assignment. It explained REST, idempotency and retries, helped me plan and draft sync.py, helped me debug Docker and testing problems. I ran and tested everything myself and answers against my own code and evidence.
@@ -138,3 +158,22 @@ Q3. For VLANs I choose the id, so a PUT says exactly what should exist and is sa
 Q4. Both scripts would read the API at about the same time, make different plans, and apply them. Each one only knows what it saw at the start, so the changes get mixed together. The API ends up with some of each person’s intent, which neither of them wanted. Each script’s final check would see the other person’s extra changes and report a mismatch, and if they run again, they would keep deleting each other’s work. To make this safe, the API needs to refuse a change when the data has changed since the script read it, for example with a version number that the script sends back with its change. A stale change would be rejected, and the script would read the API again and redo its plan. Also, can apply a lock while someone is reading, so only one person can change the configuration at a time.
 
 Q5. My username and password are not in any file. sync.py reads them from the environment variables LAB_USERNAME and LAB_PASSWORD, which I set with export in the client container. The token is kept in memory inside the script and is never printed or saved. When it expires, the script logs in again. My evidence files contain only the API’s replies, not tokens. Before committing I searched my files and my git history for lab_ and for the password, to make sure no token or password is in my repository.
+
+---
+
+# Week 8 — YANG Schema & Validation Gate
+
+### What I Did and Why
+Week 8 continues from Week 7, using the same `intent.yaml` for my `10.8.0.0/16` network. Instead of keeping rules in YAML comments and Python checks, I created a YANG model (`wic2005-intent.yang`) to act as a strict gate so invalid intent is blocked before it ever reaches the API. Using `pyang` and `yanglint` in the `yanglab` container, I modelled all required rules, including VLAN IDs from 2 to 4094 with at least 6 unique VLANs, valid VLAN name patterns, at least 4 ACL entries with unique descriptions, valid IPv4 prefixes using `ietf-inet-types`, required permit/deny/port counts, and ports allowed only on `tcp` and `udp` rules. I wrote `to_json()` in `validate.py` purely to convert YAML into RFC 7951 JSON for `yanglint`, keeping all validation rules inside the YANG schema, and updated `sync.py` to run `validate()` before checking credentials or calling the API. Finally, I tested every rule using `good.yaml` and eight single-fault `bad-*.yaml` files, confirmed that `sync.py` stops at the schema gate even without login credentials, and updated the model to revision 2 with an optional `log` flag while checking backward compatibility against `old/wic2005-intent.yang`.
+
+### Files & Architecture
+| File | What it does |
+|---|---|
+| `wic2005-intent.yang` | Revision 2 YANG model enforcing all VLAN, ACL, address block (`10.8.0.0/16`), and port rules, plus an optional ACL `log` flag |
+| `old/wic2005-intent.yang` | Revision 1 baseline model used to verify backward-compatible and breaking updates with `pyang --check-update-from` |
+| `intent.yaml` | Valid network intent for ID `9808` (6 VLANs from 10 to 60 and 4 ACL entries on `10.8.0.0/16`) |
+| `validate.py` | Translates `intent.yaml` into RFC 7951 JSON via `to_json()` (supporting `--emit-json`) and runs `yanglint` against `wic2005-intent.yang` |
+| `sync.py` | Updated Week 7 client that calls `validate()` first so invalid intent stops at the schema gate before any API call |
+| `tests/good.yaml` & `tests/bad-*.yaml` | Test suite containing one valid intent and 8 single-fault YAML files, each breaking a specific YANG rule |
+| `run_tests.sh` | Runs `validate.py` across all files in `tests/` and checks that each passes or fails as expected |
+
