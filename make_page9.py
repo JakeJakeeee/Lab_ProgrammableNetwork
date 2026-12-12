@@ -68,7 +68,7 @@ pre.mermaid {{ background: none; color: inherit; }} code {{ font-size: .88em; ov
 <h1>Week 9 — NETCONF, RESTCONF &amp; gNMI</h1>
 <p class="meta">Student ID ending {last4} · Generated on {today} by make_page9.py</p>
 <p>Configure VLAN 30 (cameras) and eth3 through three protocols using the same YANG model, then explore locking, atomicity, streaming telemetry and multi-switch transactions.</p>
-<p>Source: <a href="{repo}">Week 9 GitHub repository</a></p>
+<p>Source: <a href="{repo}">{repo}</a></p>
 <p><a href="#topology">Topology</a> · <a href="#results">Results</a> · <a href="#comparison">Comparison</a> · <a href="#notes">Lab notes</a> · <a href="#evidence">Evidence</a></p>
 <h2 id="topology">Lab topology</h2>
 <p>Two simulated switches in one Docker container (nlab), using the example-vlans YANG model. Each switch exposes all three management protocols.</p>
