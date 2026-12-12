@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network 9808: NETCONF, RESTCONF &amp; gNMI</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 56rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; color: #1f2937; }
+h1 { font-size: 1.7rem; margin-bottom: .2rem; } h2 { margin-top: 2rem; border-bottom: 1px solid #e5e7eb; }
+a { color: #2563eb; } .meta { color: #6b7280; font-size: .85rem; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; margin-bottom: 1rem; } th,td { border-bottom: 1px solid #e5e7eb; padding: .45rem .5rem; text-align: left; vertical-align: top; }
+.table-wrap, section { overflow-x: auto; } pre { background: #111827; color: #f3f4f6; padding: .8rem; border-radius: .4rem; overflow-x: auto; font-size: .82rem; }
+pre.mermaid { background: none; color: inherit; } code { font-size: .88em; overflow-wrap: anywhere; }
+.notice { color: #92400e; } details { border: 1px solid #e5e7eb; padding: .6rem; margin: .6rem 0; border-radius: .4rem; } summary { cursor: pointer; }
+.report h1 { font-size: 1.35rem; } .report h2 { font-size: 1.15rem; }
+</style></head><body>
+<p class="meta"><a href="../portfolio/index.html">All Labs</a> · <a href="../index.html">Week 2</a> · <a href="../week3/index.html">Week 3</a> · <a href="../week4/index.html">Week 4</a> · <a href="../week5/index.html">Week 5</a> · <a href="../week6/index.html">Week 6</a> · <a href="../week7/index.html">Week 7</a> · <a href="../week8/index.html">Week 8</a> · Week 9</p>
+<h1>Week 9 — NETCONF, RESTCONF &amp; gNMI</h1>
+<p class="meta">Student ID ending 9808 · Generated on 2026-12-12 by make_page9.py</p>
+<p>Configure VLAN 30 (cameras) and eth3 through three protocols using the same YANG model, then explore locking, atomicity, streaming telemetry and multi-switch transactions.</p>
+<p>Source: <a href="https://github.com/jakejakeeee/Lab_ProgrammableNetwork/tree/main/week9">Week 9 GitHub repository</a></p>
+<p><a href="#topology">Topology</a> · <a href="#results">Results</a> · <a href="#comparison">Comparison</a> · <a href="#notes">Lab notes</a> · <a href="#evidence">Evidence</a></p>
+<h2 id="topology">Lab topology</h2>
+<p>Two simulated switches in one Docker container (nlab), using the example-vlans YANG model. Each switch exposes all three management protocols.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Switch</th><th scope="col">Address</th><th scope="col">Initial VLANs</th></tr></thead><tbody><tr><td>sw1 (access)</td><td>127.0.0.11</td><td>1 default, 10 users</td></tr><tr><td>sw2 (core)</td><td>127.0.0.12</td><td>1 default, 10 users, 30 legacy-printers</td></tr></tbody></table></div>
+<pre class="mermaid">flowchart LR
+  C["Python clients"] -->|"SSH 830 / HTTPS 443 / gRPC 9339"| A["sw1 · 127.0.0.11"]
+  C -->|"SSH 830 / HTTPS 443 / gRPC 9339"| B["sw2 · 127.0.0.12"]
+  A ---|"Uplink (logical)"| B
+  A --- D["eth3 · camera VLAN 30"]</pre>
+<p class="meta">Logical target topology; the lab simulates management operations rather than physical forwarding.</p>
+<h2>Protocol interfaces</h2><div class="table-wrap"><table><thead><tr><th scope="col">Protocol</th><th scope="col">Transport</th><th scope="col">Encoding</th><th scope="col">Client</th></tr></thead><tbody><tr><td>NETCONF</td><td>SSH / 830</td><td>XML</td><td>ncclient</td></tr><tr><td>RESTCONF</td><td>HTTPS / 443</td><td>JSON</td><td>requests</td></tr><tr><td>gNMI</td><td>gRPC / 9339</td><td>Protobuf / JSON_IETF values</td><td>pygnmi</td></tr></tbody></table></div>
+<h2 id="results">Experiment summary</h2><div class="table-wrap"><table><thead><tr><th scope="col">Experiment</th><th scope="col">Observed outcome</th></tr></thead><tbody><tr><td>NETCONF confirmed commit</td><td>VLAN 30 temporarily present (200), then absent (404)</td></tr><tr><td>gNMI invalid Set</td><td>INVALID_ARGUMENT for VLAN 5000; nothing applied</td></tr><tr><td>gNMI port subscription</td><td>up → down → up via RESTCONF PATCH</td></tr><tr><td>gNMI VLAN subscription</td><td>NETCONF commit created VLAN 30 cameras; member-count = 1</td></tr></tbody></table></div>
+<h2>Multi-switch safe workflow</h2>
+<pre class="mermaid">flowchart TD
+  P["1. Prepare: lock, edit, validate"] --> D{"2. Decide: all prepared?"}
+  D -->|No| X["Discard and unlock"]
+  D -->|Yes| C["3. Confirmed commit: 30 seconds"]
+  C --> F["4. Confirm both switches"]
+  C -->|No confirmation| R["Automatic rollback"]</pre>
+<div class="table-wrap"><table><thead><tr><th scope="col">Run</th><th scope="col">Result</th><th scope="col">sw1 VLAN 30</th><th scope="col">sw2 VLAN 30</th></tr></thead><tbody><tr><td>Unsafe</td><td>Partial application</td><td>cameras</td><td>legacy-printers</td></tr><tr><td>safe-1</td><td>Preparation failed; discarded</td><td>Absent</td><td>legacy-printers</td></tr><tr><td>safe-2</td><td>Both rolled back after 30 seconds</td><td>Absent</td><td>Absent</td></tr><tr><td>safe-3</td><td>Both confirmed</td><td>cameras</td><td>cameras</td></tr></tbody></table></div>
+<p>Confirmed commits reduce the risk of partial configuration, but a crash between individual confirmations can still leave the network inconsistent.</p>
+<h2 id="comparison">Protocol comparison</h2><section class="report"><h1>Week 9 — Protocol Comparison</h1>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>NETCONF</th>
+<th>RESTCONF</th>
+<th>gNMI</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Transport and port</td>
+<td>SSH, TCP 830</td>
+<td>HTTPS, TCP 443</td>
+<td>gRPC over HTTP/2, TCP 9339</td>
+</tr>
+<tr>
+<td>Encoding</td>
+<td>XML</td>
+<td>JSON (YANG/RFC 7951)</td>
+<td>Protobuf with JSON_IETF values in this lab</td>
+</tr>
+<tr>
+<td>Messages for the change</td>
+<td>5 requests + 5 replies = 10</td>
+<td>2 requests + 2 replies = 4</td>
+<td>1 Set request + 1 reply = 2</td>
+</tr>
+<tr>
+<td>Bytes, both ways, for the change</td>
+<td><strong>2,081 bytes</strong></td>
+<td><strong>Pending measurement</strong></td>
+<td><strong>194 bytes</strong></td>
+</tr>
+<tr>
+<td>What an error looks like</td>
+<td>XML <code>rpc-error</code>, e.g. <code>data-exists</code></td>
+<td>HTTP error status and JSON error body, e.g. expected 409 Conflict for duplicate POST</td>
+<td>gRPC status and message, e.g. <code>INVALID_ARGUMENT</code> for VLAN 5000</td>
+</tr>
+<tr>
+<td>What was all-or-nothing</td>
+<td>Activation of the candidate via commit on one device</td>
+<td>Each individual HTTP request, not the separate POST and PATCH together</td>
+<td>All updates in one Set on one target</td>
+</tr>
+<tr>
+<td>Can you stage a change and apply it later?</td>
+<td>Yes, candidate datastore and commit</td>
+<td>No native candidate/commit workflow</td>
+<td>No native candidate/commit workflow</td>
+</tr>
+<tr>
+<td>Can you be told when something changes?</td>
+<td>Yes, with notification support; not tested here</td>
+<td>Yes, with event stream support; not tested here</td>
+<td>Yes, Subscribe STREAM/ON_CHANGE, demonstrated in the lab</td>
+</tr>
+<tr>
+<td>You'd choose it for…</td>
+<td>Controlled configuration changes requiring locking, validation and confirmed commit</td>
+<td>Straightforward HTTP API integration and resource management</td>
+<td>Compact atomic updates and continuous streaming telemetry</td>
+</tr>
+</tbody>
+</table>
+<h2>Byte-count calculations</h2>
+<h3>NETCONF — successful VLAN creation, session 13 at 10:07:23</h3>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Request (bytes)</th>
+<th style="text-align: right;">Reply (bytes)</th>
+<th style="text-align: right;">Total (bytes)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>lock</td>
+<td style="text-align: right;">222</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">362</td>
+</tr>
+<tr>
+<td>edit-config</td>
+<td style="text-align: right;">526</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">666</td>
+</tr>
+<tr>
+<td>validate</td>
+<td style="text-align: right;">230</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">370</td>
+</tr>
+<tr>
+<td>commit</td>
+<td style="text-align: right;">177</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">317</td>
+</tr>
+<tr>
+<td>unlock</td>
+<td style="text-align: right;">226</td>
+<td style="text-align: right;">140</td>
+<td style="text-align: right;">366</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td style="text-align: right;"><strong>1,381</strong></td>
+<td style="text-align: right;"><strong>700</strong></td>
+<td style="text-align: right;"><strong>2,081</strong></td>
+</tr>
+</tbody>
+</table>
+<h3>RESTCONF — successful VLAN creation and port assignment</h3>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Request (bytes)</th>
+<th style="text-align: right;">Reply (bytes)</th>
+<th style="text-align: right;">Total (bytes)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST (201)</td>
+<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">Pending</td>
+</tr>
+<tr>
+<td>PATCH (204)</td>
+<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">Pending</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">Pending</td>
+</tr>
+</tbody>
+</table>
+<p>The supplied excerpt does not include the original successful VLAN POST and port assignment PATCH. Retrieve them inside the container using:</p>
+<pre><code class="language-bash">grep -E 'RESTCONF (POST|PATCH).*→' sw1.log
+</code></pre>
+<p>Select the successful POST (201) and corresponding PATCH (204) assigning eth3 to VLAN 30 from the same run. Add their request and reply byte counts, and replace the pending entries above. Do not use the later PATCH requests to <code>/enabled</code>, which were part of the streaming experiment.</p>
+<h3>gNMI — successful Set at 10:05:55</h3>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th style="text-align: right;">Request (bytes)</th>
+<th style="text-align: right;">Reply (bytes)</th>
+<th style="text-align: right;">Total (bytes)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Set (two updates)</td>
+<td style="text-align: right;">114</td>
+<td style="text-align: right;">80</td>
+<td style="text-align: right;">194</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td style="text-align: right;"><strong>114</strong></td>
+<td style="text-align: right;"><strong>80</strong></td>
+<td style="text-align: right;"><strong>194</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Verification reads, session closure and Capabilities are excluded. NETCONF and RESTCONF counts represent whole messages as reported by the server; gNMI counts protobuf messages without gRPC framing. These are not full on-the-wire traffic measurements.</p>
+<h2>Which protocol used the most bytes, and why?</h2>
+<p>Of the two protocols measured so far, NETCONF used more bytes: 2,081 compared with gNMI's 194. NETCONF used approximately 10.73 times as many counted bytes because it used verbose XML with RPC wrappers and five request/reply exchanges, whereas gNMI carried both updates in one compact protobuf Set. The overall ranking of all three protocols must be confirmed after adding the RESTCONF measurement.</p>
+<h2>Does the difference matter for one change? What about 2,000 switches?</h2>
+<p>For one small VLAN configuration change, the message-size difference is usually insignificant, and reliability and transaction requirements are more important. For a counter collected every second from 2,000 switches, repeated message overhead can accumulate substantially and increase bandwidth and processing requirements. gNMI streaming can avoid repeated polling requests and its compact encoding can reduce message overhead. The configuration byte counts above should not be treated as measured telemetry message sizes.</p></section>
+<h2 id="notes">Lab notes and wrap-up</h2><section class="report"><h1>Week 9 Lab Notes — NETCONF, RESTCONF and gNMI</h1>
+<h2>Step 0 — Lab setup</h2>
+<p>Two simulated switches were hosted in the same Docker container (<code>nlab</code>). Terminal 1 was used to send configuration requests, Terminal 2 to monitor switch logs, and Terminal 3 to hold locks, check configuration and subscribe to updates.</p>
+<table>
+<thead>
+<tr>
+<th>Switch</th>
+<th>Address</th>
+<th>Initial VLANs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sw1 (access)</td>
+<td>127.0.0.11</td>
+<td>1 default, 10 users</td>
+</tr>
+<tr>
+<td>sw2 (core)</td>
+<td>127.0.0.12</td>
+<td>1 default, 10 users, 30 legacy-printers</td>
+</tr>
+</tbody>
+</table>
+<p>The objective was to create VLAN 30 named <code>cameras</code> and assign eth3 on sw1 to it using three protocols that access the same YANG-modelled device data.</p>
+<h2>Step 1 — NETCONF by hand</h2>
+<ul>
+<li>The candidate capability (<code>urn:ietf:params:netconf:capability:candidate:1.0</code>) indicates that changes can be staged before being committed to running.</li>
+<li>The confirmed-commit capability indicates that a temporary commit can be automatically rolled back if it is not confirmed.</li>
+<li>The implemented YANG module is <code>example-vlans</code>.</li>
+<li><code>get-config</code> retrieves configuration data only, while <code>get</code> can retrieve both configuration and operational state, such as <code>oper-status</code>.</li>
+<li>The <code>message-id</code> associates an RPC reply with the corresponding request.</li>
+</ul>
+<h2>Step 2 — NETCONF from Python</h2>
+<p>The configuration workflow was <code>lock → edit-config → validate → commit → unlock</code>, followed by <code>get-config</code> to verify running. The logs show successful operations. Candidate is a staging datastore, while running contains the active configuration. Validation checks the candidate against the YANG model; commit activates it.</p>
+<h3>Merge, create and validation</h3>
+<p>The expected behaviour of the earlier tests (their individual replies were not included in the supplied excerpt) is:</p>
+<ul>
+<li>Repeating a merge succeeds because the requested configuration can be merged into existing data without duplicating VLAN 30. This demonstrates idempotency for this change.</li>
+<li>Using <code>create</code> on an existing VLAN returns <code>data-exists</code>. This is useful for avoiding accidental overwrites.</li>
+<li>The name <code>Cameras</code> violates the lab's lowercase VLAN naming constraint. The invalid edit or validation should fail before commit.</li>
+<li>Direct editing of running is refused because the lab device does not advertise <code>:writable-running</code>. Changes must be staged in candidate and committed.</li>
+</ul>
+<h3>Locking</h3>
+<p>Terminal 3 acquired the candidate lock using NETCONF and held it with <code>--hold-lock 120</code>. Pressing Ctrl-C ended the holding script. A competing NETCONF client should receive a lock-related error identifying the owning session; a RESTCONF write is also refused while the lock is held in this lab. The exact competing-client error replies were not included in the supplied excerpt.</p>
+<p>Locking provides concurrency control and prevents competing configuration changes. It is different from validation, which checks configuration correctness.</p>
+<h3>Confirmed commit</h3>
+<p>During the 60-second confirmed commit experiment, repeated RESTCONF GET checks of VLAN 30 returned HTTP 200, then HTTP 404. This shows that VLAN 30 was temporarily active and subsequently removed by rollback when it was not confirmed.</p>
+<p>For a non-persistent confirmed commit, ending the owning NETCONF session before confirmation also causes rollback. The separate Ctrl-C rollback result was not included in the supplied logs.</p>
+<p>Confirmed commit is useful for remote changes that might disconnect the administrator: the device can restore the previous configuration without a client-issued rollback.</p>
+<h2>Step 3 — RESTCONF</h2>
+<p>RESTCONF uses HTTPS requests to access YANG-modelled resources. <code>content=config</code> excludes operational state (for example, <code>member-count</code> and <code>oper-status</code>). The lab uses self-signed certificates, so curl's <code>-k</code> option skips verification for this isolated exercise.</p>
+<p>The lab's expected VLAN creation sequence is a POST returning 201 Created with a Location header, followed by a PATCH returning 204 No Content. The individual earlier creation and error replies were not present in the supplied logs, so the following are protocol expectations to check against the original output:</p>
+<ul>
+<li>Repeating POST on an existing VLAN should return 409 Conflict, similar to NETCONF <code>create</code>.</li>
+<li>An invalid name should produce a validation error (typically HTTP 400). RESTCONF error bodies and NETCONF <code>rpc-error</code> can share fields such as <code>error-type</code>, <code>error-tag</code> and <code>error-message</code>; compare the original replies for the exact fields.</li>
+<li>When POST creates VLAN 30 but the PATCH for nonexistent eth9 fails, VLAN 30 remains because the operations are separate requests. The client needs a compensating DELETE to clean up, and another client may observe the partial configuration before cleanup.</li>
+</ul>
+<p>Later logs directly showed RESTCONF PATCH requests disabling and enabling eth3, both returning 204. A RESTCONF DELETE on sw2 also returned 204 when removing the legacy VLAN 30.</p>
+<h2>Step 4 — gNMI</h2>
+<ul>
+<li><strong>Capabilities:</strong> Discovers supported models and encodings.</li>
+<li>
+<p><strong>Set:</strong> Creates VLAN 30 (cameras) and assigns eth3 to it
+  in a single request. The total message size was 194 bytes
+  (114 bytes in, 80 bytes out).</p>
+</li>
+<li>
+<p><strong>Atomicity (<code>--also-bad</code>):</strong> Adding VLAN 5000 fails with
+  gRPC status <code>INVALID_ARGUMENT</code> because the VLAN ID is outside
+  the allowed range. Neither of the two valid updates is applied.
+  Unlike the separate RESTCONF requests, a single gNMI <code>Set</code>
+  is all-or-nothing.</p>
+</li>
+<li>
+<p><strong>Streaming telemetry (<code>--subscribe</code>):</strong></p>
+</li>
+<li>Subscribing to <code>/ports/port[name=eth3]/oper-status</code> returns
+    the initial state <code>up</code> with <code>sync_response: true</code>.</li>
+<li>Disabling and enabling eth3 through RESTCONF produces
+    live updates: <code>up → down → up</code>, without polling.</li>
+<li>
+<p>Subscribing to <code>/vlans</code> and running <code>nc_vlan.py</code> streams
+    the new VLAN 30 update with ID 30, name <code>cameras</code> and
+    <code>member-count</code> of 1.</p>
+</li>
+<li>
+<p><strong>Conclusion:</strong> NETCONF, RESTCONF and gNMI share the same
+  underlying device data. Changes made through one protocol
+  can be observed through another.</p>
+</li>
+</ul>
+<h2>Step 5 — Protocol comparison</h2>
+<p>See <code>compare.md</code> for the comparison table and measured message sizes. The available logs provide 2,081 bytes for NETCONF and 194 bytes for gNMI. The original RESTCONF creation POST and port assignment PATCH measurements still need to be retrieved from <code>sw1.log</code>.</p>
+<h2>Step 6 — Two-switch configuration</h2>
+<h3>Unsafe script (<code>two_switches.py</code>)</h3>
+<p>sw1 committed successfully at 10:08:49. sw2 rejected the edit at 10:08:50 with <code>data-exists: Node "vlan" to be created already exists.</code> The resulting network had VLAN 30 named <code>cameras</code> on sw1 and <code>legacy-printers</code> on sw2. Although each device has its own atomic commit, the overall network change was not atomic. sw1 was subsequently cleaned up using <code>nc_vlan.py --delete</code>.</p>
+<h3>Safe workflow</h3>
+<p>The safe workflow consists of four phases:</p>
+<ol>
+<li><strong>Prepare:</strong> Lock, edit and validate the configuration on both switches.</li>
+<li><strong>Decide:</strong> Proceed only if both switches are successfully prepared. Otherwise, discard the changes and release the locks.</li>
+<li><strong>Commit:</strong> Apply the changes temporarily with a 30-second timeout.</li>
+<li><strong>Confirm:</strong> Confirm the changes to make them permanent.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Run</th>
+<th>Observation</th>
+<th>sw1 VLAN 30</th>
+<th>sw2 VLAN 30</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unsafe</td>
+<td>sw1 committed but sw2 failed.</td>
+<td>cameras</td>
+<td>legacy-printers</td>
+</tr>
+<tr>
+<td>safe-1</td>
+<td>sw2 failed during preparation, so all staged changes were discarded.</td>
+<td>Absent</td>
+<td>legacy-printers</td>
+</tr>
+<tr>
+<td>safe-2</td>
+<td>Both switches committed but rolled back after 30 seconds without confirmation.</td>
+<td>Absent</td>
+<td>Absent</td>
+</tr>
+<tr>
+<td>safe-3</td>
+<td>Both switches successfully committed and confirmed.</td>
+<td>cameras</td>
+<td>cameras</td>
+</tr>
+</tbody>
+</table>
+<h3>Observations</h3>
+<ul>
+<li><strong>Unsafe:</strong> The network became inconsistent because sw1 committed before sw2 failed.</li>
+<li><strong>safe-1:</strong> Neither switch changed its running configuration because sw2 failed during preparation.</li>
+<li><strong>safe-2:</strong> Both switches automatically rolled back after 30 seconds because no confirmation was received.</li>
+<li><strong>safe-3:</strong> Both switches successfully retained VLAN 30 as cameras.</li>
+</ul>
+<p>The safe workflow reduces the risk of inconsistent configurations across multiple switches. However, it does not guarantee network-wide atomicity.</p>
+<p>The results were saved in <code>safe-1.txt</code>, <code>safe-2.txt</code> and <code>safe-3.txt</code>.</p>
+<h3>Final questions</h3>
+<p><strong>1. Could you write this script with RESTCONF alone? What's missing?</strong></p>
+<p>A multi-device configuration script can be written using RESTCONF, but standard RESTCONF does not provide the NETCONF-style candidate, explicit datastore lock and confirmed-commit workflow used here. The client would need to coordinate changes, maintain backups and implement compensating operations. If the client crashes, its cleanup may never run. Individual RESTCONF requests can be atomic, but separate requests and devices are not automatically one transaction.</p>
+<p><strong>2. With gNMI alone? What does its atomic Set give you, and what doesn't it?</strong></p>
+<p>A gNMI script can configure multiple switches, and a single Set guarantees that its updates on one target succeed or fail together. However, that atomicity does not extend across different Set requests or different switches. Standard gNMI does not provide the candidate and confirmed-commit workflow used here. If sw1 succeeds and sw2 fails, sw1 needs a separate recovery operation.</p>
+<p><strong>3. Your script crashes between phase 3 and phase 4. What happens to the switches, and why? What if it crashes after confirming sw1 but before confirming sw2?</strong></p>
+<p>If neither switch has received confirmation, both restore their previous running configurations when the confirmation timers expire, or earlier when their non-persistent NETCONF sessions terminate. This protects against retaining the temporary configuration after a controller failure. sw1 retains its confirmed configuration, while sw2 rolls back its unconfirmed configuration. Assuming both initially had no VLAN 30, sw1 ends up with <code>cameras</code> and sw2 has no VLAN 30. The network becomes inconsistent again. Confirmed commit reduces risk but does not guarantee network-wide atomicity.</p>
+<h2>Wrap up</h2>
+<p><strong>1. The switch's hello offered base:1.1, but your hand-typed session used <code>]]&gt;]]&gt;</code>. Why? What does ncclient use?</strong></p>
+<p>The hand-typed client hello only advertised NETCONF base:1.0,
+so the session used the <code>]]&gt;]]&gt;</code> end-of-message marker.
+ncclient negotiated base:1.1 and used chunked framing instead.</p>
+<p><strong>2. When would you rather get create's data-exists error than merge's silent success?</strong></p>
+<p>When creating a new resource that must not already exist.
+The <code>data-exists</code> error prevents accidentally modifying an
+existing configuration, such as VLAN 30 <code>legacy-printers</code>
+on sw2.</p>
+<p><strong>3. RESTCONF applied half your change in Step 3; gNMI applied none of it in Step 4. Which behaviour does automation that runs again and again want, and why?</strong></p>
+<p>Automation prefers gNMI's all-or-nothing behaviour because
+it prevents partial configurations. If an update fails,
+the original configuration remains unchanged, making
+retries safer and easier. Idempotent operations also help
+repeated automation achieve the same desired state.</p>
+<p><strong>4. The lock in Step 2 stopped RESTCONF too. Why must a device's locks apply across all its protocols?</strong></p>
+<p>NETCONF, RESTCONF and gNMI share the same underlying device
+data. Locks must apply across all protocols to prevent
+other clients from bypassing the lock, interfering with
+configuration changes or causing inconsistent configurations.</p>
+<p><strong>5. Where in Week 10's automation at scale would you use a confirmed commit?</strong></p>
+<p>Confirmed commit is useful when deploying configuration
+changes across many network devices, especially risky
+changes involving management IP addresses, routing or ACLs. 
+The automation controller can temporarily apply the changes,
+verify connectivity and confirm them if successful.
+If verification fails or the controller loses connectivity,
+unconfirmed changes automatically roll back. 
+However, confirmed commit does not guarantee atomicity
+across multiple devices.</p>
+<h2>Conclusion</h2>
+<p>This lab demonstrates the differences between NETCONF's staged configuration workflow, RESTCONF's HTTP resource operations and gNMI's atomic Set and streaming telemetry. Locks prevent competing writes, validation checks model constraints, and confirmed commits allow automatic recovery. The key lesson is that device-level atomicity does not guarantee network-level atomicity.</p></section>
+<h2 id="evidence">Evidence logs</h2><details><summary>safe-1.txt · view output</summary><p><a href="evidence/safe-1.txt">Raw log</a></p><pre>1. Prepare
+   sw1: locked, edited, validated
+   sw2: FAILED — data-exists: Node &quot;vlan&quot; to be created already exists.
+2. Decide
+   sw1: changes discarded, unlocked
+   sw2: changes discarded, unlocked
+
+Nothing was committed anywhere.
+
+What the network looks like now:
+  sw1: no VLAN 30
+  sw2: VLAN 30 is legacy-printers
+</pre></details>
+<details><summary>safe-2.txt · view output</summary><p><a href="evidence/safe-2.txt">Raw log</a></p><pre>1. Prepare
+   sw1: locked, edited, validated
+   sw2: locked, edited, validated
+2. Decide
+   every switch prepared: go ahead
+3. Commit (confirmed, 30 s)
+   sw1: committed — rolls back in 30 s unless confirmed
+   sw2: committed — rolls back in 30 s unless confirmed
+4. Confirm
+   not confirming — waiting 33 s for every switch to roll back by itself…
+
+What the network looks like now:
+  sw1: no VLAN 30
+  sw2: no VLAN 30
+</pre></details>
+<details><summary>safe-3.txt · view output</summary><p><a href="evidence/safe-3.txt">Raw log</a></p><pre>1. Prepare
+   sw1: locked, edited, validated
+   sw2: locked, edited, validated
+2. Decide
+   every switch prepared: go ahead
+3. Commit (confirmed, 30 s)
+   sw1: committed — rolls back in 30 s unless confirmed
+   sw2: committed — rolls back in 30 s unless confirmed
+4. Confirm
+   sw1: confirmed
+   sw2: confirmed
+
+What the network looks like now:
+  sw1: VLAN 30 is cameras
+  sw2: VLAN 30 is cameras
+</pre></details>
+<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"; mermaid.initialize({startOnLoad:true});</script>
+</body></html>

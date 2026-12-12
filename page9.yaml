@@ -1,0 +1,6 @@
+# Week 9 portfolio metadata. The generator reads your existing Markdown reports.
+repository: https://github.com/jakejakeeee/Lab_ProgrammableNetwork/tree/main/week9
+student_id_last4: '9808'
+notes: week9/lab9/notes.md
+comparison: week9/lab9/compare.md
+evidence_dir: week9/lab9
