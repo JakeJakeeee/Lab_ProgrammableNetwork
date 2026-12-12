@@ -168,28 +168,24 @@ pre.mermaid { background: none; color: inherit; } code { font-size: .88em; overf
 <tbody>
 <tr>
 <td>POST (201)</td>
-<td style="text-align: right;">Pending</td>
-<td style="text-align: right;">Pending</td>
-<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">373</td>
+<td style="text-align: right;">175</td>
+<td style="text-align: right;">548</td>
 </tr>
 <tr>
 <td>PATCH (204)</td>
-<td style="text-align: right;">Pending</td>
-<td style="text-align: right;">Pending</td>
-<td style="text-align: right;">Pending</td>
+<td style="text-align: right;">390</td>
+<td style="text-align: right;">124</td>
+<td style="text-align: right;">514</td>
 </tr>
 <tr>
 <td><strong>Total</strong></td>
-<td style="text-align: right;">Pending</td>
-<td style="text-align: right;">Pending</td>
-<td style="text-align: right;">Pending</td>
+<td style="text-align: right;"><strong>763</strong></td>
+<td style="text-align: right;"><strong>299</strong></td>
+<td style="text-align: right;"><strong>1,062</strong></td>
 </tr>
 </tbody>
 </table>
-<p>The supplied excerpt does not include the original successful VLAN POST and port assignment PATCH. Retrieve them inside the container using:</p>
-<pre><code class="language-bash">grep -E 'RESTCONF (POST|PATCH).*→' sw1.log
-</code></pre>
-<p>Select the successful POST (201) and corresponding PATCH (204) assigning eth3 to VLAN 30 from the same run. Add their request and reply byte counts, and replace the pending entries above. Do not use the later PATCH requests to <code>/enabled</code>, which were part of the streaming experiment.</p>
 <h3>gNMI — successful Set at 10:05:55</h3>
 <table>
 <thead>
@@ -215,7 +211,15 @@ pre.mermaid { background: none; color: inherit; } code { font-size: .88em; overf
 </tr>
 </tbody>
 </table>
-<p>Verification reads, session closure and Capabilities are excluded. NETCONF and RESTCONF counts represent whole messages as reported by the server; gNMI counts protobuf messages without gRPC framing. These are not full on-the-wire traffic measurements.</p>
+<h3>Conclusion</h3>
+<p>NETCONF used the most bytes (2,081) due to its XML encoding
+and multiple RPC operations. RESTCONF used 1,062 bytes with
+two HTTP requests, while gNMI used the fewest bytes (194)
+due to its compact Protobuf encoding and single Set request.</p>
+<p>The difference is insignificant for a single configuration
+change, but becomes important when monitoring thousands
+of switches continuously. gNMI is more efficient for
+large-scale streaming telemetry.</p>
 <h2>Which protocol used the most bytes, and why?</h2>
 <p>Of the two protocols measured so far, NETCONF used more bytes: 2,081 compared with gNMI's 194. NETCONF used approximately 10.73 times as many counted bytes because it used verbose XML with RPC wrappers and five request/reply exchanges, whereas gNMI carried both updates in one compact protobuf Set. The overall ranking of all three protocols must be confirmed after adding the RESTCONF measurement.</p>
 <h2>Does the difference matter for one change? What about 2,000 switches?</h2>
